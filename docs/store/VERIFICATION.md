@@ -5,6 +5,12 @@
 - The existing Edge store extension 1.4.0 reconnected to the updated Windows app without pairing again. Discord desktop also reconnected. This verifies compatibility while the browser rollout is pending. Web Store 1.4.1 installation and remote profile visibility have not been verified here.
 - Manifest changes are limited to the version number. No additional permissions or hosts are requested.
 
+### Release checks on December 22, 2026 (Asia/Seoul)
+
+- The [2.9.1 release](https://github.com/LUNA12379/presence-studio-releases/releases/tag/v2.9.1) was built from [the tagged source](https://github.com/LUNA12379/presence-studio/tree/v2.9.1). The isolated installer passed install, upgrade, rollback, uninstall, language and data-preservation checks. The installer payload and source ZIP matched their digests and passed the local private-value scan.
+- The updater running as 2.9.0 found and verified the published installer without credentials. The 2.9.1 check reported current. The matching source ZIP downloaded and verified, and the previous installer digest was unchanged.
+- All 18 files of the store ZIP matched their source files. The submitted ZIP has SHA-256 `fe5c5a5ebac2b8bdca103a7b3186c240e962a1dfd12b1a5164a86fbe41f742a4`. The dashboard identified draft 1.4.1 and published 1.4.0 separately. Google confirmed submission with automatic publishing after approval.
+
 ## Extension 1.4.0 / desktop 2.9.0 verification
 
 - Backend and worker suite: 87 passing tests. Pairing expiration, one-time use, rate limiting, origin/profile binding, persistent hashes, revocation, restricted endpoints, popup sender validation, credential storage, store gating and archive allowlists are covered.

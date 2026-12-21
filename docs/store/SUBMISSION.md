@@ -1,6 +1,6 @@
 # Chrome Web Store submission kit
 
-Status: extension **1.4.0 approved and published on November 3, 2026 (Asia/Seoul)**. The dashboard confirmed **Published — Public**, and the [public Chrome Web Store listing](https://chromewebstore.google.com/detail/gplpaakngmgcpjlkckhiaiohgfhhalfg) shows the installation button and version 1.4.0. It was submitted for review on November 1, 2026 and published manually after approval.
+Extension **1.4.1 was submitted for review on December 22, 2026 (Asia/Seoul)** with automatic publishing after approval enabled. The dashboard showed **Pending review** after submission. The [public Chrome Web Store listing](https://chromewebstore.google.com/detail/gplpaakngmgcpjlkckhiaiohgfhhalfg) was on 1.4.0 at submission time. Check the publicly installable version before updating the channel.
 
 The three data-use certifications were checked against the extension's local playback/pairing transport and public privacy notice, then saved with the maintainer's approval. The public release channel enables the installation reminder in desktop 2.9.0 without changing the installer. Keep that channel aligned with the publicly available extension version.
 
