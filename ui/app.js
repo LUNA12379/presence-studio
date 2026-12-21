@@ -113,13 +113,15 @@ async function applySavedPreset(id) {
   if(presetBusy)return;
   const preset=latest?.config.presets.find(p=>p.id===id);
   if(!preset){updatePresetControls();return;}
+  const resume = !latest.config.enabled || !$('enabled').checked;
+  if(resume && !await confirmResume()){updatePresetControls();return;}
   const previousId=selectedPresetId,before=JSON.stringify(getManual()),wasDirty=dirty.has('manualForm');
   presetBusy=true;presetApplying=true;selectedPresetId=preset.id;dirty.add('manualForm');updatePresetControls();
   try{
-    const result=await mutate('presets/apply',{id:preset.id});
+    const result=await mutate('presets/apply',{id:preset.id, resume});
     // Keep edits made while the request was in flight; otherwise show the applied preset.
     if(JSON.stringify(getManual())===before)dirty.delete('manualForm');
-    render(result);notify(t('{name} 활동으로 바꿨어요.', {name:preset.name}));
+    render(result);notify(deliveryNotice(result));
   }catch(error){
     selectedPresetId=previousId;
     if(!wasDirty&&JSON.stringify(getManual())===before)dirty.delete('manualForm');
@@ -157,12 +159,12 @@ async function savePreset(replace=false) {
 function render(data) {
   const firstLoad=!latest; latest=data; if(setUILanguage(data.config.language)){refreshLanguageUI();} $('offline').hidden=true;syncMedia(data);hydrate(data);
   $('setupNotice').hidden=data.applicationIdConfigured;
-  if(firstLoad&&!data.applicationIdConfigured)panel('settings');
+  const pairingLink = firstLoad && location.hash === '#browserPairing';
+  if(firstLoad && (pairingLink || !data.applicationIdConfigured))panel('settings');
   $('enabled').checked=data.config.enabled;$('quickOverlay').checked=data.config.overlay.enabled;$('sourceMode').value=data.config.sourceMode;
   $('sourceAuto').classList.toggle('selected',data.config.sourceMode==='auto');$('sourceManual').classList.toggle('selected',data.config.sourceMode==='manual');
   $('connectionDot').classList.toggle('good',data.connected);$('connectionLabel').textContent=!data.applicationIdConfigured?t('Application ID 입력 필요'):data.connected?t('Discord 연결됨'):t('Discord 연결 대기');
   $('extensionStatus').textContent=data.extensionConnected?t('브라우저 확장 연결됨 · {count}개 탭', {count:data.sessions.length}):t('확장 연결 대기');
-  $('publishedTag').textContent=!data.config.enabled?t('공유 꺼짐'):data.published?t('Discord에 전송됨'):t('활동 대기');$('publishedTag').classList.toggle('green',data.published&&data.config.enabled);
   $('nativeBadge').textContent=data.desktopConnected?t('데스크톱 연결됨'):t('브라우저 모드');
   const d=data.display; const hasImage=!!d?.image&&$('nowImage').dataset.failed!==d.image;$('nowImage').hidden=!hasImage;$('nowPlaceholder').hidden=hasImage;
   if(hasImage&&$('nowImage').getAttribute('src')!==d.image)$('nowImage').src=d.image;
@@ -171,14 +173,15 @@ function render(data) {
   const pos=d?Math.max(0,d.position+(d.paused?0:Math.max(0,Date.now()-d.updatedAt)/1000*(d.rate||1))):0;
   $('nowPosition').textContent=!d?'—':d.live?'LIVE':d.timer==='none'?'—':time(d.duration?Math.min(pos,d.duration):pos);$('nowDuration').textContent=d?.duration?time(d.duration):d?.timer==='elapsed'?t('경과'):'—';$('nowProgress').value=d?.duration?Math.min(100,pos/d.duration*100):0;
   $('nowSource').textContent=d?({youtube:t('YouTube · 자동 감지'),music:t('YouTube Music · 자동 감지'),soundcloud:t('SoundCloud · 자동 감지'),manual:t('직접 입력한 활동')}[d.source]):t('재생 중인 활동이 없어요');
-  for(const [id,connected]of[['discordState',data.connected],['edgeState',data.extensionConnected],['desktopState',data.desktopConnected]]){$(id).textContent=connected?t('연결됨'):t('대기');$(id).classList.toggle('green',connected);}
-  $('connectionError').textContent=t(data.error||'');$('extensionPath').textContent=data.extensionPath;$('obsUrl').value=data.overlayUrl;
+  renderConnections(data);
+  $('extensionPath').textContent=data.extensionPath;$('obsUrl').value=data.overlayUrl;
   const previewUrl=data.overlayUrl.replace('/overlay#','/overlay?preview=1#');if($('overlayPreview').getAttribute('src')!==previewUrl)$('overlayPreview').src=previewUrl;fitOverlay();
   $('hotkeyStatus').textContent=!data.desktopConnected?t('단축키는 데스크톱 앱 실행 중에 사용할 수 있어요.'):(!data.nativeInfo.hotkeyRegistered||!data.nativeInfo.overlayHotkeyRegistered)?t('다른 앱이 일부 단축키를 사용 중이에요. 트레이 메뉴를 이용해 주세요.'):t('두 단축키가 모두 등록되어 있어요.');
   renderSessions(data);renderPresets(data);renderUpdates(data.update);renderExtensionVersions(data.extension);
   if(data.extension?.needsAttention){$('edgeState').textContent=t('업데이트 필요');$('edgeState').classList.remove('green');$('extensionStatus').textContent=t('브라우저 확장 버전을 확인해 주세요.');}
   $('edgeState').classList.toggle('version-warning',!!data.extension?.needsAttention);
-  if(firstLoad&&data.config.showGuideOnStartup)showGuide();
+  if(pairingLink){storeNoticeDismissed=true;$('browserPairing').scrollIntoView({block:'start'});}
+  else if(firstLoad&&data.config.showGuideOnStartup){storeNoticeDismissed=true;showGuide();}
   if(firstLoad)checkUpdatesAtStartup(data);
   renderBrowserPairing(data);
 }
@@ -188,14 +191,22 @@ async function patch(body, message) { try{render(await mutate('config',body));if
 $('enabled').addEventListener('change',()=>patch({enabled:$('enabled').checked},$('enabled').checked?t('활동 공유를 켰어요.'):t('활동 공유를 껐어요.')));
 $('sourceAuto').onclick=()=>patch({sourceMode:'auto'},t('자동 감지로 바꿨어요.'));$('sourceManual').onclick=()=>patch({sourceMode:'manual'},t('저장된 직접 입력 활동을 표시해요.'));
 $('quickOverlay').onchange=async()=>{await patch({overlay:{enabled:$('quickOverlay').checked}});if(latest?.config.overlay.enabled&&!latest.desktopConnected){try{await mutate('desktop-open',{});notify(t('데스크톱 앱을 열고 있어요.'));}catch(e){notify(t(e.message));}}};
-$('manualForm').addEventListener('submit',async event=>{event.preventDefault();try{const result=await mutate('config',{manual:getManual(),sourceMode:'manual',enabled:true});dirty.delete('manualForm');render(result);notify(t('직접 꾸민 활동을 표시하고 있어요.'));}catch(e){notify(t(e.message));}});
+$('manualForm').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const resume=!latest.config.enabled || !$('enabled').checked;
+  if(resume && !await confirmResume())return;
+  try{
+    const result=await mutate('config',{manual:getManual(),sourceMode:'manual',...(resume?{enabled:true}:{})});
+    dirty.delete('manualForm');render(result);notify(deliveryNotice(result));
+  }catch(e){notify(t(e.message));}
+});
 $('restartTimer').onclick=async()=>{try{render(await mutate('timer/restart',{}));notify(t('타이머를 다시 시작했어요.'));}catch(e){notify(t(e.message));}};
 $('savePreset').onclick=()=>savePreset();
 $('updatePreset').onclick=()=>savePreset(true);
 $('savedPreset').onchange=()=>applySavedPreset($('savedPreset').value);
 $('identityForm').addEventListener('submit',async event=>{
   event.preventDefault();$('saveApplicationId').disabled=true;$('identitySaved').textContent=t('저장 중…');
-  try{const result=await mutate('config',{applicationId:$('applicationId').value.trim(),customApplicationId:$('customApplicationId').value.trim(),soundcloudApplicationId:$('soundcloudApplicationId').value.trim()});dirty.delete('identityForm');render(result);$('identitySaved').textContent=t('이 PC에 저장했어요. 앱을 다시 켜도 자동으로 불러옵니다.');notify(t('Application ID를 저장했어요. Discord 연결을 확인합니다.'));}
+  try{const result=await mutate('config',{applicationId:$('applicationId').value.trim(),customApplicationId:$('customApplicationId').value.trim(),soundcloudApplicationId:$('soundcloudApplicationId').value.trim()});dirty.delete('identityForm');render(result);$('identitySaved').textContent=t('이 PC에 저장했어요. 앱을 다시 켜도 자동으로 불러옵니다.');notify(result.connected?t('ID를 저장하고 Discord에 연결했어요.'):t('ID를 저장했어요. 연결 상태에서 다음 단계를 확인하세요.'));}
   catch(e){$('identitySaved').textContent=t('저장하지 못했어요. ')+t(e.message);notify(t(e.message));}
   finally{$('saveApplicationId').disabled=false;}
 });
@@ -221,4 +232,4 @@ async function refresh(){
   try{await queue;if(!current())return;const data=await api('status');if(current()){appliedRefreshSequence=sequence;render(data);}}
   catch{if(current())$('offline').hidden=false;}
 }
-localeReady.then(()=>{initMedia();initGuide();initUpdates();initExtensionVersions();initBrowserPairing();initLanguage();renderStarters();window.addEventListener('resize',fitOverlay);refresh();setInterval(refresh,1500);}).catch(error=>{ $('offline').hidden=false; $('offline').textContent=error.message; });
+localeReady.then(()=>{initMedia();initGuide();initUpdates();initExtensionVersions();initBrowserPairing();initLanguage();renderStarters();window.addEventListener('resize',fitOverlay);refresh();setInterval(() => refresh(),1500);}).catch(error=>{ $('offline').hidden=false; $('offline').textContent=error.message; });

@@ -25,21 +25,35 @@ function sourceFor(url) {
     return { 'www.youtube.com': 'youtube', 'music.youtube.com': 'music', 'soundcloud.com': 'soundcloud', 'www.soundcloud.com': 'soundcloud' }[parsed.hostname] || '';
   } catch { return ''; }
 }
-async function send(endpoint, payload) {
+async function send(endpoint, payload, probe = false) {
   try {
     const saved = await chrome.storage.local.get('bridgeCredential');
     const credential = saved.bridgeCredential || LEGACY_BRIDGE_TOKEN;
-    if (!credential) throw new Error('Pairing required');
+    // Only the popup may check for the local app before pairing. Never send a session in this case.
+    if (!credential && !(probe && endpoint === 'extension')) throw new Error('Pairing required');
     payload = { ...payload, browserId: await browserIdentity(), browser, extensionVersion: EXTENSION_VERSION };
-    const response = await fetch(`${BASE}/api/${endpoint}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': credential }, body: JSON.stringify(payload), signal: AbortSignal.timeout(4000) });
-    if (response.status === 401 && saved.bridgeCredential) await chrome.storage.local.remove('bridgeCredential');
+    const headers = { 'Content-Type': 'application/json' };
+    if (credential) headers['X-Bridge-Token'] = credential;
+    const response = await fetch(`${BASE}/api/${endpoint}`, { method: 'POST', headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(4000) });
+    if (response.status === 401) {
+      if (saved.bridgeCredential && (await chrome.storage.local.get('bridgeCredential')).bridgeCredential === credential)
+        await chrome.storage.local.remove('bridgeCredential');
+      if (probe) {
+        await chrome.action.setBadgeText({ text: '!' });
+        return { connected:false, available:true };
+      }
+    }
     if (!response.ok) throw new Error('Bridge unavailable');
     await chrome.action.setBadgeText({ text: '' });
+    if (probe) {
+      const { mediaState } = await response.json();
+      return { connected:true, available:true, mediaState:['playing','paused','waiting'].includes(mediaState) ? mediaState : 'unknown' };
+    }
     return true;
   } catch {
     await chrome.action.setBadgeBackgroundColor({ color: '#d97706' });
     await chrome.action.setBadgeText({ text: '!' });
-    return false;
+    return probe ? { connected:false, available:false } : false;
   }
 }
 function relay(session) { return send('session', session); }
@@ -54,22 +68,30 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   return true;
 });
 async function popupAction(message) {
-  if (message.kind === 'studio-open') { await chrome.tabs.create({ url:BASE }); return { ok:true }; }
+  if (message.kind === 'studio-open') { await chrome.tabs.create({ url:BASE + '/#browserPairing' }); return { ok:true }; }
   if (message.kind === 'studio-pair') {
     const code = typeof message.code === 'string' ? message.code.replace(/[\s-]/g,'').toUpperCase() : '';
     if (!/^[A-F0-9]{12}$/.test(code)) return { ok:false, error:'invalidCode' };
     const response = await fetch(`${BASE}/api/pairing/claim`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({code,browserId:await browserIdentity(),browser,extensionVersion:EXTENSION_VERSION}), signal:AbortSignal.timeout(5000) });
-    if (!response.ok) return { ok:false, error:'invalidCode' };
+    if (!response.ok) {
+      const failure = await response.json().catch(() => ({}));
+      const code = ['invalidCode','expiredCode','pairingFull','pairingFailed'].includes(failure.code)
+        ? failure.code : /만료/.test(failure.error) ? 'expiredCode' : /확인하세요/.test(failure.error) ? 'invalidCode' : 'pairingFailed';
+      return { ok:false, error:code };
+    }
     const result = await response.json();
     if (!/^[a-f0-9]{64}$/.test(result.token ?? '')) return { ok:false, error:'appUnavailable' };
-    await chrome.storage.local.set({ bridgeCredential:result.token }); await refresh(); return { ok:true, connected:true };
+    await chrome.storage.local.set({ bridgeCredential:result.token });
+    await refresh();
+    return { ok:true, ...await send('extension', {}, true) };
   }
   if (message.kind === 'studio-disconnect') {
-    await send('pairing/disconnect', {}); await chrome.storage.local.remove('bridgeCredential');
+    const removed = await send('pairing/disconnect', {});
+    if (!removed && (await chrome.storage.local.get('bridgeCredential')).bridgeCredential) return { ok:false, error:'appUnavailable' };
+    await chrome.storage.local.remove('bridgeCredential');
     await chrome.action.setBadgeText({text:'!'}); return { ok:true, connected:false };
   }
-  const connected = await send('extension', {});
-  return { ok:true, connected, legacy:!!LEGACY_BRIDGE_TOKEN, version:EXTENSION_VERSION };
+  return { ok:true, ...await send('extension', {}, true), legacy:!!LEGACY_BRIDGE_TOKEN, version:EXTENSION_VERSION };
 }
 chrome.tabs.onRemoved.addListener(tabId => relay({ tabId, closed: true }));
 chrome.tabs.onUpdated.addListener((tabId, change) => {

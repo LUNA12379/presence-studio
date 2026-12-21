@@ -7,6 +7,7 @@
   try {
     stopping=true;
     for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
+    assert(storeNoticeDismissed,'First-run guide must suppress duplicate startup notices');
     storeNoticeDismissed=false;
     render({...original,store:{state:'pending',published:false}});
     assert(!$('storeDialog').open && $('storeInstallLink').hidden && getComputedStyle($('storeInstallLink')).display === 'none','Unreleased store must not display an installation notice or link');
@@ -24,7 +25,16 @@
       assert($('storeDialogTitle').textContent===(language==='en'?'Install the store extension':'웹 스토어 확장을 설치해 주세요'),'Store notice translation missing');
       window.studioStoreCapture='store-notice-'+language;await wait(()=>!window.studioStoreCapture);
     }
-    $('storeLater').click();render({...original,store:fixture});
+    const report=diagnosticsText({...latest,error:'SECRET',version:'SECRET',mediaState:'SECRET',delivery:'SECRET',extension:{clients:[{browser:'SECRET',version:'SECRET',state:'SECRET'}]}});
+    assert(!report.includes('SECRET')&&!report.includes(latest.config.applicationId),'Diagnostics included private data');
+    $('hideReminder').click();await wait(()=>!$('hideReminder').disabled && latest.config.showStoreNotice===false);
+    $('storeLater').click();storeNoticeDismissed=false;render({...latest,store:fixture});
+    assert(!$('storeDialog').open && !$('storeReminder').checked,'Persistent opt out failed');
+    storeNoticeDismissed=true;$('storeReminder').click();await wait(()=>!$('storeReminder').disabled&&latest.config.showStoreNotice);
+    $('troubleshoot').click();assert($('guideDialog').open && guideSteps[guideStep].label==='문제 해결','Troubleshooting page missing');$('guideClose').click();
+    $('recheck').click();await wait(()=>!$('recheck').disabled);
+    result.diagnosticsAndReminders=true;
+    render({...original,store:fixture});
     assert(!$('storeDialog').open,'Dismissed notice reopened during polling');
     storeNoticeDismissed=false;render({...original,store:{...fixture,paired:true}});
     assert(!$('storeDialog').open,'Paired browser still receives reminder');

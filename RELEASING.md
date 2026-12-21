@@ -84,7 +84,7 @@ or embed maintainer credentials. Code signing is a separate future improvement.
 Follow [the submission kit](docs/store/SUBMISSION.md). The generic extension ZIP
 and Windows installer have independent versions. Keep `extension-channel.json`
 in the distribution repository at `published: false` until the store listing is
-approved and publicly installable. After verification, set the real 32-letter
+approved and publicly installable for the first time. For patch updates, keep the last public version listed during review. After verification, set the real 32-letter
 extension ID and released extension version. The app accepts only this fixed
 channel and derives the store URL from that ID; no remote code is executed.
 Do not publish a stable app/extension update until actual browser pairing and

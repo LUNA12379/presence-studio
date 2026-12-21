@@ -19,7 +19,7 @@ export { DEFAULTS, validateConfig } from './lib/settings.mjs';
 
 export const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
-const VERSION = '2.9.0';
+const VERSION = '2.9.1';
 const EXTENSION_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'extension', 'manifest.json'), 'utf8')).version;
 export function loadSettings(root = ROOT, dataDir = userDataDirectory()) { return loadUserSettings(root, dataDir); }
 function secretMatches(value, expected) {
@@ -45,7 +45,7 @@ export function createBridge({ root = ROOT, dataDir = userDataDirectory(), confi
   let repository='';try{repository=JSON.parse(fs.readFileSync(path.join(root,'update-channel.json'),'utf8')).repository||'';}catch{}
   const updates=updater||new UpdateManager({version:VERSION,repository,directory:path.join(dataDir,'updates'),root});
   const sessions = new SessionStore();
-  const extensions = new ExtensionRegistry(EXTENSION_VERSION);
+  const extensions = new ExtensionRegistry(EXTENSION_VERSION, '1.4.0');
   const pairings = new BrowserPairings(dataDir, clock);
   function forgetBrowser(id) {
     const peer = pairings.revoke(id); if (!peer) return;
@@ -61,8 +61,13 @@ export function createBridge({ root = ROOT, dataDir = userDataDirectory(), confi
   const origin = `http://127.0.0.1:${port}`;
   const images = new ImageLibrary(dataDir), assetCache = new Map(), assetRequests = new Map();
   const imageList = () => images.list().map(item=>({...item,url:images.url(item.id,activeConfig.token,origin)}));
-  rpc.on('disconnected', () => { lastAck = undefined; });
-  rpc.on('ready', () => { lastAck = undefined; connectionError = ''; });
+  let wasReady = rpc.ready;
+  rpc.on('disconnected', () => {
+    lastAck = undefined;
+    if (wasReady) { connectionRevision++; lastAttempt = lastConnect = 0; }
+    wasReady = false;
+  });
+  rpc.on('ready', () => { wasReady = true; lastAck = undefined; lastAttempt = 0; connectionError = ''; });
   const resolved = () => {
     const value=resolveActivity(sessions, activeConfig, manualStartedAt, clock());
     if(value.display?.source==='manual'&&activeConfig.manual.imageId)value.display.image=images.url(activeConfig.manual.imageId,activeConfig.token,origin)||value.display.image;
@@ -73,7 +78,7 @@ export function createBridge({ root = ROOT, dataDir = userDataDirectory(), confi
     const selection = resolved(), applicationId = effectiveApplicationId(activeConfig, selection.current?.source);
     if (applicationId !== rpcApplicationId) {
       // Invalidate replies from the previous application before changing the connection.
-      connectionRevision++; rpc.close(); rpcApplicationId = applicationId;
+      connectionRevision++; wasReady = false; rpc.close(); rpcApplicationId = applicationId;
       lastAck = undefined; lastConnect = 0; lastAttempt = 0; connectionError = '';
     }
     if (!applicationId) return;
@@ -93,44 +98,59 @@ export function createBridge({ root = ROOT, dataDir = userDataDirectory(), confi
     }
     const desired = selection.activity;
     if (sending || now - lastAttempt < 3000 || !activityChanged(lastAck, desired)) return;
-    sending = true; lastAttempt = now;
+    sending = true; lastAttempt = now; connectionError = '';
     const revision = configRevision, connection = connectionRevision;
     try {
       await rpc.setActivity(desired);
-      if (revision === configRevision && connection === connectionRevision && rpc.ready) { lastAck = desired; lastSentAt = clock(); connectionError = ''; }
+      if (revision === configRevision && connection === connectionRevision && rpc.ready && !activityChanged(desired, resolved().activity)) { lastAck = desired; lastSentAt = clock(); connectionError = ''; }
       else lastAck = undefined;
-    } catch (error) { lastAck = undefined; if (revision === configRevision && connection === connectionRevision) connectionError = error.message; }
+    } catch (error) {
+      lastAck = undefined;
+      if (connection === connectionRevision) {
+        if (revision === configRevision) connectionError = error.message;
+        if (/timed out/i.test(error.message)) {
+          wasReady = false; connectionRevision++; rpc.close(); lastConnect = lastAttempt = 0;
+        }
+      }
+    }
     finally { sending = false; }
   }
   function status() {
     const { token, overlayKey, ...publicConfig } = activeConfig;
     publicConfig.autostart = autostartExists(publicConfig.autostart);
-    const { current, display } = resolved();
+    const { current, display, activity } = resolved();
     const applicationId = effectiveApplicationId(activeConfig, current?.source), connected = rpc.ready && rpcApplicationId === applicationId;
     const extension = extensions.status(clock());
+    const mediaState = sessions.mediaState(clock());
+    const published = Boolean(connected && activity && !sending && lastAck && !activityChanged(lastAck, activity));
+    const problem = !connectionError ? 'none' : /timed out/i.test(connectionError) ? 'timeout'
+      : connected ? 'activity-rejected' : /application|client.?id/i.test(connectionError) ? 'id-rejected' : 'offline';
+    const delivery = !activeConfig.enabled ? 'off' : !applicationId ? 'missing-id'
+      : published ? 'sent' : connecting ? 'connecting' : problem !== 'none' ? problem
+      : !connected ? 'offline' : activity || sending ? 'pending' : 'idle';
     const store = storeRelease.status();
     store.paired = store.published && pairings.list().some(p => p.origin === `chrome-extension://${store.extensionId}`);
     return { version: VERSION, update:updates.status(), store, browserPairings:pairings.list(), config: publicConfig, connected, connecting, error: connectionError,
       extensionConnected: extension.clients.length > 0, extension,
       desktopConnected: desktopLastAt > 0 && clock() - desktopLastAt < 6000, nativeInfo,
-      current, display, published: Boolean(connected && lastAck), lastSentAt, manualStartedAt,
+      current, display, mediaState, delivery, published, lastSentAt: published ? lastSentAt : 0, manualStartedAt,
       sessions: [...sessions.sessions.values()].map(s => ({ sessionId: s.sessionId, tabId: s.tabId, browser: s.browser, title: s.title, channel: s.channel, source: s.source, paused: s.paused })),
       overlayUrl: `${origin}/overlay#key=${overlayKey}`, extensionPath: path.join(dataDir, 'edge-extension'), appPath: root,
       applicationIdConfigured: Boolean(applicationId), effectiveApplicationId:applicationId, settingsPath: path.join(dataDir, 'config.json'), images:imageList() };
   }
-  function updateConfig(body) {
-    const result = configQueue.then(() => commitConfig(body));
+  function updateConfig(body, resetTimer = false) {
+    const result = configQueue.then(() => commitConfig(body, resetTimer));
     configQueue = result.catch(() => {});
     return result;
   }
-  async function commitConfig(body) {
+  async function commitConfig(body, resetTimer) {
     const next = validateConfig(body, activeConfig);
     if(Object.hasOwn(body,'manual')&&next.manual.imageId&&!images.exists(next.manual.imageId))throw new Error('저장된 이미지를 찾을 수 없어요. 다시 선택해 주세요.');
     if (Object.hasOwn(body, 'autostart') && next.autostart !== autostartExists(activeConfig.autostart)) {
       const powershell = path.join(process.env.WINDIR || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
       await execFileAsync(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'Autostart.ps1'), ...(next.autostart ? ['-Enable'] : [])], { windowsHide: true, timeout: 10000 });
     }
-    if (next.sourceMode === 'manual' && (activeConfig.sourceMode !== 'manual' || JSON.stringify(next.manual) !== JSON.stringify(activeConfig.manual))) manualStartedAt = clock();
+    if (resetTimer || next.sourceMode === 'manual' && (activeConfig.sourceMode !== 'manual' || JSON.stringify(next.manual) !== JSON.stringify(activeConfig.manual))) manualStartedAt = clock();
     saveSettings(dataDir, next); activeConfig = next; configRevision++;
     lastAttempt = 0; await tick();
   }
@@ -170,7 +190,7 @@ export function createBridge({ root = ROOT, dataDir = userDataDirectory(), confi
     if (pathname.startsWith('/api/')) {
       if (extensionOrigin && req.method === 'POST' && pathname === '/api/pairing/claim') {
         try { return respond(res, 200, pairings.claim(await jsonBody(req), requestOrigin)); }
-        catch (error) { return respond(res, 400, { error: error.message }); }
+        catch (error) { return respond(res, 400, { error: error.message, code: ['expiredCode','invalidCode','pairingFull'].includes(error.code) ? error.code : 'pairingFailed' }); }
       }
       if (extensionOrigin && req.method === 'POST' && ['/api/session','/api/extension','/api/pairing/disconnect'].includes(pathname)) {
         try {
@@ -181,7 +201,8 @@ export function createBridge({ root = ROOT, dataDir = userDataDirectory(), confi
           if (pathname === '/api/pairing/disconnect') { if (peer) forgetBrowser(peer.id); await tick(); return respond(res, 200, { ok:true }); }
           if (pathname === '/api/session') sessions.update(raw, clock());
           extensions.update({ ...report, extensionId:requestOrigin.slice('chrome-extension://'.length), connection:peer?'paired':'legacy' }, clock());
-          return respond(res, 200, { ok:true, requiredVersion:EXTENSION_VERSION });
+          return respond(res, 200, { ok:true, requiredVersion:EXTENSION_VERSION,
+            ...(pathname === '/api/extension' ? { mediaState:sessions.mediaState(clock(), report.id) } : {}) });
         } catch (error) { return respond(res, 400, { error:error.message }); }
       }
       if (!secretMatches(req.headers['x-bridge-token'], activeConfig.token)) return respond(res, 401, { error: 'Pairing required' });
@@ -190,6 +211,10 @@ export function createBridge({ root = ROOT, dataDir = userDataDirectory(), confi
         if (req.method === 'POST' && pathname === '/api/pairing/revoke') { forgetBrowser((await jsonBody(req)).id); await tick(); return respond(res, 200, status()); }
         if (req.method === 'POST' && pathname === '/api/store/check') { await storeRelease.check(); return respond(res, 200, status()); }
         if (req.method === 'GET' && pathname === '/api/status') return respond(res, 200, status());
+        if (req.method === 'POST' && pathname === '/api/connections/check') {
+          if (!connecting && !sending) { lastConnect = lastAttempt = 0; await tick(); if (rpc.ready) await tick(); }
+          return respond(res, 200, status());
+        }
         if(req.method==='POST'&&pathname==='/api/updates/check')return respond(res,200,await updates.check());
         if(req.method==='POST'&&pathname==='/api/updates/download'){updates.download().catch(()=>{});return respond(res,200,updates.status());}
         if(req.method==='POST'&&pathname==='/api/updates/install'){const result=await updates.install();respond(res,200,result);await shutdown();return;}
@@ -243,7 +268,8 @@ export function createBridge({ root = ROOT, dataDir = userDataDirectory(), confi
         if (req.method === 'POST' && pathname === '/api/presets/apply') {
           const body = await jsonBody(req); const preset = activeConfig.presets.find(p => p.id === body.id);
           if (!preset) throw new Error('프리셋을 찾을 수 없습니다.');
-          manualStartedAt = clock(); await updateConfig({ manual: preset.manual, sourceMode: 'manual', enabled: true });
+          if (!activeConfig.enabled && body.resume !== true) throw new Error('활동 공유가 꺼져 있어요. 공유를 켠 뒤 다시 시도하세요.');
+          await updateConfig({ manual: preset.manual, sourceMode: 'manual', ...(body.resume === true ? {enabled:true} : {}) }, true);
           return respond(res, 200, status());
         }
         if (req.method === 'POST' && pathname === '/api/presets/delete') {

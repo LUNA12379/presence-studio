@@ -49,12 +49,39 @@ test('v1 migration preserves application ID, pairing key and preferences',()=>{
   finally{assert.ok(path.resolve(root).startsWith(path.resolve(os.tmpdir())+path.sep+'presence-migration-'));fs.rmSync(root,{recursive:true,force:true});}
 });
 class FakeRPC extends EventEmitter{ready=true;sent=[];async setActivity(a){this.sent.push(a);return{};}close(){this.ready=false;}}
+test('only current Discord acknowledgements count, and restarting Discord restores activity',async t=>{
+  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'presence-delivery-'));
+  const rpc=new FakeRPC();
+  rpc.connect=async()=>{rpc.ready=true;rpc.emit('ready');};
+  const now=100000;
+  const bridge=createBridge({dataDir,rpc,clock:()=>now,config:{...DEFAULTS,applicationId:'123456789012345678'}});
+  t.after(async()=>{await bridge.shutdown();fs.rmSync(dataDir,{recursive:true,force:true});});
+  bridge.sessions.update(sample,now);await bridge.tick();
+  assert.equal(bridge.status().published,true);
+  bridge.sessions.update({...sample,videoId:'abc123abc12'},now);
+  assert.equal(bridge.status().delivery,'pending');
+  assert.equal(bridge.status().published,false);
+  rpc.ready=false;rpc.emit('disconnected');
+  assert.equal(bridge.status().delivery,'offline');
+  await bridge.tick();await bridge.tick();
+  assert.equal(bridge.status().delivery,'sent');
+  assert.match(rpc.sent.at(-1).assets.large_image,/abc123abc12/);
+  rpc.ready=false;rpc.emit('disconnected');await bridge.tick();
+  const send=rpc.setActivity;
+  rpc.setActivity=async()=>{throw Error('Discord response timed out');};
+  await bridge.tick();
+  assert.equal(bridge.status().delivery,'timeout');
+  assert.equal(bridge.status().published,false);
+  rpc.setActivity=send;await bridge.tick();await bridge.tick();
+  assert.equal(bridge.status().delivery,'sent');
+});
 test('an in-flight Discord update is resynchronized if settings change before acknowledgement',async()=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'presence-race-'));let now=100000;const port=49842,token='ab'.repeat(32);
   let release;const rpc=new FakeRPC();rpc.setActivity=async function(a){this.sent.push(a);if(this.sent.length===2)await new Promise(resolve=>{release=resolve;});return{};};
   const bridge=createBridge({root,dataDir:root,port,rpc,clock:()=>now,config:{...DEFAULTS,token,overlayKey:'cd'.repeat(32),applicationId:'123456789012345678'}});
   try{await bridge.start();bridge.sessions.update(sample,now);await bridge.tick();now+=4000;
     bridge.sessions.update({...sample,tabId:11,title:'다음 영상'},now);const pending=bridge.tick();
+    assert.equal(bridge.status().published,false);assert.equal(bridge.status().lastSentAt,0);assert.equal(bridge.status().delivery,'pending');
     const response=await fetch(`http://127.0.0.1:${port}/api/config`,{method:'POST',headers:{'Content-Type':'application/json','X-Bridge-Token':token},body:JSON.stringify({overlay:{opacity:80}})});assert.equal(response.status,200);
     bridge.sessions.update({tabId:11,closed:true},now);release();await pending;now+=4000;await bridge.tick();assert.equal(rpc.sent.length,3);assert.equal(rpc.sent.at(-1).details,sample.title);
   }finally{if(release)release();await bridge.shutdown();assert.ok(path.resolve(root).startsWith(path.resolve(os.tmpdir())+path.sep+'presence-race-'));fs.rmSync(root,{recursive:true,force:true});}
@@ -72,6 +99,10 @@ test('studio API supports presets, mode transitions and read-only OBS credential
     assert.equal((await fetch(base+'/api/overlay')).status,401);
     now+=4000;await request('config',{sourceMode:'auto'});assert.equal(rpc.sent.at(-1).details,sample.title);
     now+=4000;await request('config',{excludedKeywords:['음악']});assert.equal(rpc.sent.at(-1),null);
+    await request('config',{enabled:false,showStoreNotice:false});
+    assert.equal((await request('presets/apply',{id})).status,400);assert.equal(bridge.status().delivery,'off');
+    assert.equal((await request('presets/apply',{id,resume:true})).data.published,true);
+    assert.equal((await request('connections/check',{})).data.config.showStoreNotice,false);
     const deleted=await request('presets/delete',{id});assert.equal(deleted.data.config.presets.length,0);
   }finally{await bridge.shutdown();assert.ok(path.resolve(root).startsWith(path.resolve(os.tmpdir())+path.sep+'presence-http-'));fs.rmSync(root,{recursive:true,force:true});}
 });

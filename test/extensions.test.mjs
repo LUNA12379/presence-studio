@@ -12,6 +12,17 @@ const edge = '11111111-1111-4111-8111-111111111111';
 const chrome = '22222222-2222-4222-8222-222222222222';
 const report = (browserId, extensionVersion, browser = 'edge') => parseExtensionReport({ browserId, extensionVersion, browser });
 
+test('the store rollout keeps 1.4.0 connected without hiding incompatible versions', () => {
+  const registry = new ExtensionRegistry('1.4.1','1.4.0');
+  registry.update(report(edge,'1.4.0'));
+  registry.update(report(chrome,'1.4.1','chrome'));
+  assert.deepEqual(registry.status().clients.map(c=>c.state),['compatible','current']);
+  assert.equal(registry.status().needsAttention,false);
+  registry.update(report(edge,'1.3.9'));
+  registry.update(report(chrome,'1.4.2','chrome'));
+  assert.deepEqual(registry.status().clients.map(c=>c.state),['update-extension','update-app']);
+});
+
 test('each browser is checked against the required extension version, not the app version', () => {
   const registry = new ExtensionRegistry('1.3.0');
   registry.update(report(edge, '1.2.0'), 100000);

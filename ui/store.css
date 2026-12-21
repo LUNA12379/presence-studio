@@ -12,3 +12,13 @@
 .store-action:focus-visible { outline:2px solid #e9eeff; outline-offset:3px; }
 .local-extension { margin-top:22px; border-top:1px solid #30394e; padding-top:18px; }
 .local-extension summary { cursor:pointer; color:#b5c5e1; }
+
+.notice-choice { display:flex; gap:9px; align-items:center; margin:14px 0; font-size:13px; cursor:pointer; }
+.notice-choice input { margin:0; width:17px; height:17px; accent-color:#b3bcff; }
+#connectionError { white-space:pre-line; line-height:1.65; }
+.connection-actions { flex-wrap:wrap; margin-bottom:10px; }
+.connection-actions button { flex:1 1 122px; }
+#support .button-row { gap:22px; flex-wrap:wrap; }
+#diagnostics { margin-bottom:10px; width:100%; font:12px/1.5 Consolas,monospace; resize:vertical; }
+#reminderError:empty { display:none; }
+#reminderError { color:#ffacaa; }

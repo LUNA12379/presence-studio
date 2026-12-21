@@ -6,9 +6,13 @@ The three data-use certifications were checked against the extension's local pla
 
 Assigned extension ID: `gplpaakngmgcpjlkckhiaiohgfhhalfg`. Extension **1.4.0** requires Presence Studio **2.9.0+**, Windows 10/11 x64 and the Discord desktop client. Default language is English; Korean is also available. The existing local extension remains supported; disable it after connecting the store copy in the same browser profile.
 
+## Patch update 1.4.1
+
+Upload to the existing item. Permissions, supported sites and the pairing protocol are unchanged. The popup checks availability on demand and receives a profile-scoped playback state from desktop 2.9.1. Desktop 2.9.0 continues to support pairing without that state. Leave the store channel on 1.4.0 until 1.4.1 is publicly installable.
+
 ## Files and links
 
-Build `Presence-Studio-Extension-1.4.0-webstore.zip` with `./Build-StoreExtension.ps1`. Upload that archive, never `%APPDATA%\PresenceStudio\edge-extension` or a ZIP of the whole app. The manifest must be at the ZIP root. The package includes its license notices and privacy text; corresponding source is available in the source repository's `v2.9.0` tag and the matching source archive.
+Build `Presence-Studio-Extension-1.4.1-webstore.zip` with `./Build-StoreExtension.ps1`. Upload that archive, never `%APPDATA%\PresenceStudio\edge-extension` or a ZIP of the whole app. The manifest must be at the ZIP root. The package includes its license notices and privacy text; corresponding source is available in the source repository's `v2.9.1` tag and the matching source archive.
 
 | Dashboard field | Value |
 | --- | --- |
@@ -80,13 +84,13 @@ The code does not sell or transfer user data to advertisers, use data for purpos
 
 If a locally generated old extension is already loaded, disable it after pairing the store build to prevent duplicate playback reports. Test using a clean browser profile where possible. Do not upload or send the Windows user's `config.json`, `browser-pairings.json`, generated local extension folder or OBS URL.
 
-## Launch sequence
+## Launch sequence for 1.4.1
 
-1. Publish and verify the 2.9.0 Windows companion release and public privacy pages.
-2. Add a new Presence Studio item in the developer dashboard; upload the public store ZIP, listing copy and screenshots. Record the assigned 32-letter extension ID. Save a draft first and review all declarations.
+1. Publish and verify the 2.9.1 Windows companion release and public privacy pages.
+2. Open the existing Presence Studio item, check its ID, upload the public store ZIP and check the unchanged host and data-use declarations.
 3. Submit only after the maintainer approves the completed draft. Do not change the unrelated QR extension.
 4. After approval **and public release**, verify the listing is publicly installable in Chrome and Edge. Then set `published: true`, the real `extensionId`, and the released extension version in the distribution repository's `extension-channel.json`.
-5. The app derives its Chrome Web Store URL from the validated ID. Until that public channel is enabled, it shows no startup installation dialog. The dialog opens after the first-run guide closes, can be dismissed for the session, and is suppressed once an official store origin has been paired. App polling never repeatedly opens it.
+5. The app builds its store URL from the validated extension ID. Desktop 2.9.1 skips the separate startup reminder when it opens the guide, a pairing exists, or the user has disabled reminders.
 
 Both the desktop application and extension have independent update versions. A store extension is updated by its browser; an unpacked extension must be reloaded manually. Never publish a new required extension version in the release channel before the corresponding store package is available.
 

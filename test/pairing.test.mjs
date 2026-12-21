@@ -58,9 +58,11 @@ test('paired credentials can send media but cannot configure the app; revoke cle
     const code=await (await request('pairing/code',{}, {'X-Bridge-Token':token})).json();
     assert.equal((await request('pairing/claim',{...report,code:code.code})).status,401);
     const paired=await (await request('pairing/claim',{...report,code:code.code},{Origin:origin})).json();
+    const replay=await (await request('pairing/claim',{...report,code:code.code},{Origin:origin})).json();
+    assert.equal(replay.code,'expiredCode');
     assert.match(paired.token,/^[a-f0-9]{64}$/);
     const headers={Origin:origin,'X-Bridge-Token':paired.token};
-    for(const endpoint of ['config','pairing/code','store/check'])assert.equal((await request(endpoint,{},headers)).status,403);
+    for(const endpoint of ['config','pairing/code','store/check','connections/check'])assert.equal((await request(endpoint,{},headers)).status,403);
     assert.equal((await request('status',undefined,{'X-Bridge-Token':paired.token})).status,401);
     assert.equal((await request('extension',report,{...headers,Origin:otherOrigin})).status,401);
     assert.equal((await request('extension',{...report,browserId:otherBrowser},headers)).status,401);
@@ -69,6 +71,13 @@ test('paired credentials can send media but cannot configure the app; revoke cle
     assert.equal((await request('session',media,headers)).status,200);
     assert.equal(bridge.status().sessions.length,1);
     assert.equal(bridge.status().extension.clients[0].connection,'paired');
+    assert.equal(bridge.status().extension.needsAttention,false);
+    const check=await (await request('extension',report,headers)).json();
+    assert.deepEqual(Object.keys(check).sort(),['mediaState','ok','requiredVersion']);
+    assert.equal(check.mediaState,'playing');
+    assert.equal(bridge.sessions.mediaState(Date.now(),otherBrowser),'waiting');
+    await request('session',{...media,paused:true},headers);
+    assert.equal((await (await request('extension',report,headers)).json()).mediaState,'paused');
     const peer=bridge.status().browserPairings[0];
     assert.equal((await request('pairing/revoke',{id:peer.id},{'X-Bridge-Token':token})).status,200);
     assert.equal(bridge.status().sessions.length,0); assert.equal(bridge.status().extensionConnected,false);

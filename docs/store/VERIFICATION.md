@@ -1,4 +1,11 @@
-# Extension 1.4.0 / desktop 2.9.0 verification
+# Extension 1.4.1 / desktop 2.9.1 verification
+
+- 91 Node tests passed, including an isolated HTTP pairing session using the packaged worker source with a simulated browser API, stale-code and restart cases, media state isolation, popup guidance and Discord reconnection.
+- The native WebView2 verifier passed both languages, startup preferences, troubleshooting, diagnostics filtering, sharing confirmation, rapid preset changes, independent images and installation controls against an isolated local bridge.
+- The existing Edge store extension 1.4.0 reconnected to the updated Windows app without pairing again. Discord desktop also reconnected. This verifies compatibility while the browser rollout is pending. Web Store 1.4.1 installation and remote profile visibility have not been verified here.
+- Manifest changes are limited to the version number. No additional permissions or hosts are requested.
+
+## Extension 1.4.0 / desktop 2.9.0 verification
 
 - Backend and worker suite: 87 passing tests. Pairing expiration, one-time use, rate limiting, origin/profile binding, persistent hashes, revocation, restricted endpoints, popup sender validation, credential storage, store gating and archive allowlists are covered.
 - Native Windows verifier: preset/image/crop, previews, overlays, English/Korean, extension versions, update handling and store pairing UI passed. A computed-style assertion verifies that an unreleased store link is actually hidden.
